@@ -61,7 +61,9 @@ def read_opera_composite(path: str):
         quality = None
         if "dataset1/data1/quality1/data" in f:
             quality = f["dataset1/data1/quality1/data"][:].astype("float64")
-            quality[quality == f["dataset1/data1/quality1/what"].attrs["nodata"]] = np.nan
+            qnodata = f["dataset1/data1/quality1/what"].attrs.get("nodata")
+            if qnodata is not None:
+                quality[quality == qnodata] = np.nan
         dsw = f["dataset1/what"].attrs
         attrs = {k: (v.decode() if isinstance(v, bytes) else v) for k, v in dsw.items()}
         attrs["quantity"] = q
@@ -85,9 +87,11 @@ def lowest_sweep(volume, moment: str = "DBZH", max_elevation: float = 5.0):
     return best[1] if best else None
 
 
-def sweep_to_opera(ds, grid: OperaGrid, lon: float, lat: float, moment: str = "DBZH", max_km: float | None = None):
+def sweep_to_opera(ds, grid: OperaGrid, lon: float, lat: float, moment: str = "DBZH", max_km: float | None = None,
+                   with_height: bool = False):
     """One sweep on the OPERA grid by inverse mapping. Returns (values, (row slice, col slice)) for the window around
-    the radar; pixels beyond the sweep's last gate are NaN, gates without echo keep the sweep's own value or NaN."""
+    the radar; pixels beyond the sweep's last gate are NaN, gates without echo keep the sweep's own value or NaN.
+    ``with_height``: also return the beam-centre height above the radar (m, 4/3 earth radius) per pixel."""
     from pyproj import Transformer
 
     rng = ds["range"].values
@@ -114,6 +118,10 @@ def sweep_to_opera(ds, grid: OperaGrid, lon: float, lat: float, moment: str = "D
     ok = (gate >= 0) & (gate < rng.size) & (ground <= max_km * 1e3)
     out = np.full(xx.shape, np.nan)
     out[ok] = vals[ray[ok], gate[ok]]
+    if with_height:
+        ke = 4.0 / 3.0 * 6371000.0
+        height = np.sqrt(slant**2 + ke**2 + 2 * slant * ke * np.sin(el)) - ke
+        return out, (rows, cols), np.where(ground <= max_km * 1e3, height, np.nan)
     return out, (rows, cols)
 
 
@@ -138,6 +146,39 @@ def max_composite(volumes, grid: OperaGrid, moment: str = "DBZH", no_echo: float
         sub = comp[rows, cols]
         comp[rows, cols] = np.fmax(sub, vals)
     return comp
+
+
+def marshall_palmer_rate(dbz, a: float = 200.0, b: float = 1.6, z_max_dbz: float = 55.0):
+    """Rain rate (mm/h) from reflectivity by Z = a R^b (Marshall & Palmer 1948 by default), capped at ``z_max_dbz``
+    against hail; no echo (NaN) stays NaN."""
+    z = 10 ** (np.minimum(dbz, z_max_dbz) / 10)
+    return (z / a) ** (1 / b)
+
+
+def lowest_beam_composite(volumes, grid: OperaGrid, moment: str = "DBZH", to_value=None, qc=None, no_echo: float = 0.0):
+    """Each pixel from the radar whose lowest beam is lowest above sea level there ("minimum distance to earth",
+    OPERA's MDE compositing for RATE and ACRR). ``to_value`` converts the moment first (e.g. `marshall_palmer_rate`).
+    Returns (values, beam height above sea level in m). Covered pixels without echo get ``no_echo``."""
+    comp = np.full(grid.shape, np.nan)
+    best = np.full(grid.shape, np.inf)
+    for v in volumes:
+        ds = lowest_sweep(v, moment)
+        if ds is None:
+            continue
+        if qc is not None:
+            ds = qc(ds, band=v.attrs.get("radarwow_band") or "C")
+        lon, lat = float(v["longitude"].values), float(v["latitude"].values)
+        alt = float(v["altitude"].values) if "altitude" in v else 0.0
+        vals, (rows, cols), h = sweep_to_opera(ds, grid, lon, lat, moment, with_height=True)
+        if to_value is not None:
+            vals = to_value(vals)
+        vals = np.where(np.isfinite(h) & ~np.isfinite(vals), no_echo, vals)
+        h = h + alt
+        sub_b = best[rows, cols]
+        take = np.isfinite(h) & (h < sub_b)
+        comp[rows, cols] = np.where(take, vals, comp[rows, cols])
+        best[rows, cols] = np.where(take, h, sub_b)
+    return comp, np.where(np.isfinite(best), best, np.nan)
 
 
 def default_qc(ds, band="C"):

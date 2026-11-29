@@ -33,3 +33,10 @@ def test_compare_counts_hits_misses_false_alarms():
     b = np.array([20.0, -32.0, 20.0, -32.0, 20.0])
     s = compare(a, b)
     assert s["pixels"] == 4 and s["pod"] == 0.5 and s["far"] == 0.5
+
+
+def test_marshall_palmer_and_lowest_beam_choice():
+    from radarwow.mosaic import marshall_palmer_rate
+
+    assert abs(marshall_palmer_rate(np.array([23.0]))[0] - 1.0) < 0.1  # 23 dBZ ~ 1 mm/h
+    assert np.isnan(marshall_palmer_rate(np.array([np.nan]))[0])
