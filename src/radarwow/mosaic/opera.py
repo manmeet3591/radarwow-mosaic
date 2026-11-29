@@ -117,8 +117,10 @@ def sweep_to_opera(ds, grid: OperaGrid, lon: float, lat: float, moment: str = "D
     return out, (rows, cols)
 
 
-def max_composite(volumes, grid: OperaGrid, moment: str = "DBZH", no_echo: float = -32.0):
+def max_composite(volumes, grid: OperaGrid, moment: str = "DBZH", no_echo: float = -32.0, qc=None):
     """Maximum of the lowest-elevation ``moment`` over several volumes (radars and times), on ``grid``.
+
+    ``qc``: optional function ``qc(sweep, band=...)`` applied to each sweep before mapping, e.g. `default_qc`.
 
     Each volume's covered pixels (within its last gate) count as measured: gates without echo there become
     ``no_echo``, so the result separates "no echo" from "outside every radar" (NaN), as OPERA's undetect/nodata."""
@@ -127,6 +129,8 @@ def max_composite(volumes, grid: OperaGrid, moment: str = "DBZH", no_echo: float
         ds = lowest_sweep(v, moment)
         if ds is None:
             continue
+        if qc is not None:
+            ds = qc(ds, band=v.attrs.get("radarwow_band") or "C")
         lon, lat = float(v["longitude"].values), float(v["latitude"].values)
         vals, (rows, cols) = sweep_to_opera(ds, grid, lon, lat, moment)
         covered = _covered(ds, grid, lon, lat, rows, cols)
@@ -134,6 +138,19 @@ def max_composite(volumes, grid: OperaGrid, moment: str = "DBZH", no_echo: float
         sub = comp[rows, cols]
         comp[rows, cols] = np.fmax(sub, vals)
     return comp
+
+
+def default_qc(ds, band="C"):
+    """radar-wow QC before compositing: interference spikes (rays filled with echo far beyond the storm), then
+    speckle (echo patches of fewer than 10 gates). Masks DBZH (and other moments) in place of rejected gates."""
+    from radarwow.qc import Despeckle, InterferenceSpikes
+
+    for step in (InterferenceSpikes(mask_output=True), Despeckle()):
+        try:
+            ds = step(ds, band=band)
+        except KeyError:  # a step that needs a moment this radar does not send is skipped
+            pass
+    return ds
 
 
 def _covered(ds, grid, lon, lat, rows, cols):
