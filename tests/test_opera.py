@@ -40,3 +40,13 @@ def test_marshall_palmer_and_lowest_beam_choice():
 
     assert abs(marshall_palmer_rate(np.array([23.0]))[0] - 1.0) < 0.1  # 23 dBZ ~ 1 mm/h
     assert np.isnan(marshall_palmer_rate(np.array([np.nan]))[0])
+
+
+def test_despike_removes_isolated_pixel_keeps_core():
+    from radarwow.mosaic import despike
+
+    f = np.full((30, 30), 0.5)
+    f[5, 5] = 100.0             # one hot pixel
+    f[15:22, 15:22] = 60.0      # a convective core
+    g = despike(f)
+    assert g[5, 5] < 1 and (g[15:22, 15:22] == 60.0).all()

@@ -181,12 +181,24 @@ def lowest_beam_composite(volumes, grid: OperaGrid, moment: str = "DBZH", to_val
     return comp, np.where(np.isfinite(best), best, np.nan)
 
 
-def default_qc(ds, band="C"):
-    """radar-wow QC before compositing: interference spikes (rays filled with echo far beyond the storm), then
-    speckle (echo patches of fewer than 10 gates). Masks DBZH (and other moments) in place of rejected gates."""
-    from radarwow.qc import Despeckle, InterferenceSpikes
+def despike(field, size: int = 5, min_value: float = 20.0, ratio: float = 20.0):
+    """Replace isolated extreme pixels of a composite (rain rate) by their ``size`` x ``size`` neighbourhood median:
+    pixels above ``min_value`` that exceed ``ratio`` times that median. Real convective cores span several pixels
+    and keep a high median; single-pixel clutter or hot spots do not. NaN (not covered) stays NaN."""
+    from scipy.ndimage import median_filter
 
-    for step in (InterferenceSpikes(mask_output=True), Despeckle()):
+    med = median_filter(np.nan_to_num(field), size=size)
+    spike = np.isfinite(field) & (field > min_value) & (field > ratio * np.maximum(med, 0.05))
+    return np.where(spike, med, field)
+
+
+def default_qc(ds, band="C"):
+    """radar-wow QC before compositing: interference spikes (rays filled with echo far beyond the storm), thin radial
+    lines (emitters, sun; reflectivity only), then speckle (echo patches of fewer than 10 gates). Masks DBZH (and
+    other moments) in place of rejected gates."""
+    from radarwow.qc import Despeckle, InterferenceSpikes, RadialLines
+
+    for step in (InterferenceSpikes(mask_output=True), RadialLines(), Despeckle()):
         try:
             ds = step(ds, band=band)
         except KeyError:  # a step that needs a moment this radar does not send is skipped
