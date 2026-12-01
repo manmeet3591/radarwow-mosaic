@@ -153,7 +153,7 @@ plt.show()
 #   France, the Netherlands, Malta). Great Britain's rain is in OPERA's map but its radars are not in the open data.
 # - **What closed part of the gap** (same hour, before -> after): clutter maps from another day and the spike filter
 #   removed every impossible pixel of ours (hourly maximum 100 -> 16 mm; no pixel above 40 mm), and raised the
-#   correlation in Ireland 0.31 -> 0.53, Spain 0.33 -> 0.47, Belgium 0.45 -> 0.53, Norway 0.38 -> 0.46.
+#   correlation in Ireland 0.31 -> 0.53, Spain 0.33 -> 0.47, Belgium 0.45 -> 0.61, Norway 0.38 -> 0.46.
 # - **Romania** is limited by OPERA's own artefacts: 44 isolated spikes up to 249 mm in the hour; without them the
 #   correlation there is 0.39 instead of 0.06. Our field also reaches further east than OPERA's.
 # - **Rain rate at one instant is noisy** on a 2 km grid (pixel correlation about 0.5 near the radars), but totals near

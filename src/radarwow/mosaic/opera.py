@@ -181,15 +181,18 @@ def lowest_beam_composite(volumes, grid: OperaGrid, moment: str = "DBZH", to_val
     return comp, np.where(np.isfinite(best), best, np.nan)
 
 
-def despike(field, size: int = 5, min_value: float = 20.0, ratio: float = 20.0):
-    """Replace isolated extreme pixels of a composite (rain rate) by their ``size`` x ``size`` neighbourhood median:
-    pixels above ``min_value`` that exceed ``ratio`` times that median. Real convective cores span several pixels
-    and keep a high median; single-pixel clutter or hot spots do not. NaN (not covered) stays NaN."""
-    from scipy.ndimage import median_filter
-
-    med = median_filter(np.nan_to_num(field), size=size)
-    spike = np.isfinite(field) & (field > min_value) & (field > ratio * np.maximum(med, 0.05))
-    return np.where(spike, med, field)
+def despike(field, min_value: float = 20.0, ratio: float = 5.0, min_neighbours: int = 2):
+    """Replace isolated extreme pixels of a composite (rain rate) by the median of their 8 neighbours: pixels above
+    ``min_value`` with fewer than ``min_neighbours`` neighbours within a factor ``ratio`` of them. A convective core,
+    even at its corners, has several strong neighbours and is kept; single-pixel or two-pixel clutter and hot spots
+    are not. NaN (not covered) stays NaN."""
+    f = np.nan_to_num(field)
+    pad = np.pad(f, 1)
+    nbrs = np.stack([pad[1 + di:pad.shape[0] - 1 + di, 1 + dj:pad.shape[1] - 1 + dj]
+                     for di in (-1, 0, 1) for dj in (-1, 0, 1) if (di, dj) != (0, 0)])
+    strong = (nbrs >= f / ratio).sum(0)
+    spike = np.isfinite(field) & (f > min_value) & (strong < min_neighbours)
+    return np.where(spike, np.median(nbrs, axis=0), field)
 
 
 def default_qc(ds, band="C"):
